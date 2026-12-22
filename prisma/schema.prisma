@@ -1,0 +1,125 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:dev.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// ---- Listing Copilot ----
+
+// Per-shop generation settings. One row per shop; missing row = defaults.
+model ShopSettings {
+  shop        String   @id
+  language    String   @default("auto")
+  tone        String   @default("neutral")  // neutral | friendly | premium
+  length      String   @default("medium")   // short | medium | long
+  // JSON array of strings. SQLite has no native array type.
+  bannedWords String   @default("[]")
+  model       String   @default("default") // "default" = server's CLAUDE_MODEL
+  updatedAt   DateTime @updatedAt
+}
+
+// Every call to Claude, successful or not. Also the basis for usage tracking.
+model Generation {
+  id                       String   @id @default(cuid())
+  shop                     String
+  productId                String   // Product GID
+  productTitle             String
+  status                   String   // succeeded | failed
+  errorCode                String?
+  model                    String?
+  inputTokens              Int      @default(0)
+  outputTokens             Int      @default(0)
+  cacheReadInputTokens     Int      @default(0)
+  cacheCreationInputTokens Int      @default(0)
+  durationMs               Int      @default(0)
+  draft                    String?  // JSON ListingDraft as generated
+  warnings                 String   @default("[]")
+  source                   String   @default("single") // single | bulk
+  bulkJobId                String?
+  createdAt                DateTime @default(now())
+  changes                  ListingChange[]
+
+  @@index([shop, createdAt])
+  @@index([shop, productId])
+}
+
+// A write to Shopify: either saving generated content or reverting an earlier save.
+model ListingChange {
+  id           String      @id @default(cuid())
+  shop         String
+  productId    String
+  productTitle String
+  kind         String      // save | revert
+  generationId String?
+  generation   Generation? @relation(fields: [generationId], references: [id], onDelete: SetNull)
+  // For kind = revert: the change that was undone.
+  revertOfId   String?
+  fields       String      // JSON SaveField[] that were written
+  before       String      // JSON ListingSnapshot (values before the write)
+  after        String      // JSON ListingSnapshot (values written)
+  revertedAt   DateTime?
+  createdAt    DateTime    @default(now())
+
+  @@index([shop, createdAt])
+  @@index([shop, productId])
+}
+
+// A bulk generation run over selected products. Progress is computed from items.
+model BulkJob {
+  id         String        @id @default(cuid())
+  shop       String
+  // queued | running | cancelling | cancelled | completed | limit_reached | failed
+  status     String        @default("queued")
+  stopReason String?
+  createdAt  DateTime      @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+  items      BulkJobItem[]
+
+  @@index([shop, createdAt])
+  @@index([status])
+}
+
+model BulkJobItem {
+  id           String   @id @default(cuid())
+  jobId        String
+  job          BulkJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  position     Int
+  productId    String
+  productTitle String
+  status       String   @default("pending") // pending | running | succeeded | failed | skipped
+  errorCode    String?
+  generationId String?
+  updatedAt    DateTime @updatedAt
+
+  @@index([jobId, status, position])
+}
